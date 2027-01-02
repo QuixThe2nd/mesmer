@@ -1,6 +1,7 @@
 """Accepted inbound turns have one durable owner, including exception fallback."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +12,8 @@ from agent.turn_failure_copy import PARTIAL_FAILED_TURN_NOTICE
 def test_gateway_failure_writer_preserves_accepted_turn_identity(tmp_path):
     root = Path(__file__).resolve().parents[2]
     receipt = tmp_path / "receipt.json"
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
     result = subprocess.run(
         [
             sys.executable,
@@ -18,6 +21,7 @@ def test_gateway_failure_writer_preserves_accepted_turn_identity(tmp_path):
             str(root),
             str(receipt),
         ],
+        env={**os.environ, "TMPDIR": str(scratch)},
         capture_output=True,
         text=True,
         stdin=subprocess.DEVNULL,
@@ -28,6 +32,8 @@ def test_gateway_failure_writer_preserves_accepted_turn_identity(tmp_path):
     assert all(row["reached"] for row in data["observations"]), data
     assert data["passed"] == data["total"], data["observations"]
     assert result.returncode == 0, result.stdout + result.stderr
+    assert Path(data["home"]).parent == scratch
+    assert not list(scratch.glob("hermes-104653-state-*"))
 
 
 def test_failure_owner_follows_only_live_lineage_markers(tmp_path):

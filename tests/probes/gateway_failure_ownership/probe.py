@@ -1,11 +1,55 @@
 import os, sys, json, asyncio, threading, tempfile, sqlite3, socket, subprocess, tracemalloc
+import ctypes, shutil, signal
+from contextlib import suppress
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from types import SimpleNamespace
 
+import psutil
+
 ROOT = Path(sys.argv[1]).resolve()
 RECEIPT = Path(sys.argv[2]).resolve()
-HOME = Path(tempfile.mkdtemp(prefix="hermes-104653-state-"))
+
+
+def supervise():
+    """Run this file again as the probe and delete its home after every writer has ended.
+
+    Product threads live as long as the probe's process, and a killed probe leaves the
+    processes it started (git, `go build`) running, so the probe cannot do this itself.
+    """
+    child, stopped = None, 0
+
+    def stop(signum, _frame):
+        nonlocal stopped
+        stopped = signum
+        if child:
+            child.kill()
+
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
+    if sys.platform == "linux":
+        # PR_SET_CHILD_SUBREAPER: whatever the probe orphans becomes a child of this process.
+        ctypes.CDLL(None).prctl(36, 1)
+    home = tempfile.mkdtemp(prefix="hermes-104653-state-")
+    try:
+        child = subprocess.Popen([sys.executable, __file__, *sys.argv[1:], home])
+        if stopped:  # signalled before there was a child to kill
+            child.kill()
+        code = child.wait()
+        with suppress(ChildProcessError):  # os.wait() raises it once no child is left
+            while True:
+                for orphan in psutil.Process().children():
+                    orphan.kill()
+                os.wait()
+    finally:
+        shutil.rmtree(home)
+    code = -stopped or code
+    return 128 - code if code < 0 else code
+
+
+if len(sys.argv) == 3:
+    sys.exit(supervise())
+HOME = Path(sys.argv[3])
 # Discard inherited credentials/config, preserve only interpreter essentials.
 keep = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "TZ")}
 os.environ.clear()
