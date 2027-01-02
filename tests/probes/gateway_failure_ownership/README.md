@@ -11,6 +11,10 @@ scripts/run_tests.sh -j 1 tests/gateway/test_failure_writer_ownership.py
 
 The first argument selects the production checkout, so the same fixture can A/B
 another checkout without editing it. The receipt records its temporary HERMES_HOME.
+The probe runs in a child process. When the child ends, its parent ends every process
+the child left running and then deletes that directory, so the recorded path no longer
+exists. SIGINT or SIGTERM to the parent does the same; SIGKILL leaves the directory and
+the child behind. Left-over processes are tracked on Linux only.
 Inherited credentials are cleared, tools are disabled, and socket connections are
 restricted to loopback. No live messaging account or paid provider is contacted.
 
